@@ -1,0 +1,116 @@
+MINI SHELL - COMPLETE HIGH LEVEL EXECUTION FLOW
+
+1. Program execution starts from main() in main.c.
+2. main() initializes: Prompt string -> "minishell:~$" and Input buffer to store user commands.
+3. main() calls scan_input() and transfers complete control to it.
+4. scan_input() performs:
+   - Loading all external commands from external_cmd.txt.
+   - Registering signal handlers for Ctrl+C and Ctrl+Z.
+   - Running an infinite loop to continuously accept user commands.
+5. For every command entered by the user:
+   - Extract first command word using get_command().
+   - Identify command type using check_command_type().
+6. Based on command type:
+   - Built-in command  -> execute_internal_commands()
+   - External command  -> execute_external_commands()
+   - Invalid command   -> "Command not found"
+7. For external commands:
+   - Parent creates child using fork().
+   - Child executes command using execvp().
+   - Parent waits using waitpid().
+8. If Ctrl+Z is pressed:
+   - Child process stops.
+   - Parent detects stop using WIFSTOPPED().
+   - Process details are stored in linked list.
+9. jobs command:  Displays all stopped processes from linked list.
+   fg command: Continues latest stopped process in foreground.
+   bg command: Continues latest stopped process in background.
+10. Shell returns to prompt and waits for next command. This cycle continues until user executes exit command.
+
+======> PIN TO PIN EXECUTION FLOW OF MINISHELL
+
+PROGRAM START
+## main() -> system("clear"),  scan_input(prompt_str,inputCMD_str)
+## scan_input() -> 
+Step 1: extract_external_commands(external_commands) -> Loading all commands from external_cmd.txt into memory -> Res: external_commands[] = {"ls", "cat","cp","mv",....}
+Step 2:Register Signals -> sigaction(SIGINT), sigaction(SIGTSTP), sigaction(SIGCHLD) -> Purpose: Handle Ctrl+C, Ctrl+Z and to avoid zombie processes at shell level.
+Step 3: Enter infinite loop - while(1){ Display prompt, Read command } -> Ex: User Input: ls -l
+Step 4: get_command(ptr) ,  Input: "ls -l"   ->  Output:"ls"
+Step 5: check_command_type("ls"), Checks: Builtins[] ? , if No -> external_commands[] ?, if Yes. then  Returns: EXTERNAL
+Step 6: fork(), Parent -> (creates another process) -> Child
+
+## CHILD FLOW
+signal(SIGINT,SIG_DFL)
+signal(SIGTSTP,SIG_DFL)
+execute_external_commands()
+
+Input: ls -l
+Convert: "ls -l"  to 
+argv[0] = "ls"
+argv[1] = "-l"
+argv[2] = NULL
+
+No Pipe Found
+execvp("ls",argv) -> Linux Kernel executes ls command -> Child process terminates.
+
+## PARENT FLOW
+waitpid(pid,&status,WUNTRACED)
+Parent waits for child.
+If child exits:  Shell returns to prompt.
+If child stops:  WIFSTOPPED(status) -> insert_first() - Store stopped process details. -> Return to prompt.
+
+## BUILT-IN COMMAND FLOW (Ex: pwd)
+get_command() -> returns pwd
+check_command_type() -> returns BUILTIN
+execute_internal_commands() -> strcmp("pwd") - Matched,  getcwd() -> Display current path -> Return to shell.
+
+## cd COMMAND FLOW ->  Input: cd Desktop,   execute_internal_commands() -> chdir("Desktop") -> Current directory changes -> Return to prompt.
+## echo $$ FLOW  -> execute_internal_commands() -> getpid() -> Display shell PID.
+## echo $? FLOW  -> execute_internal_commands() -> WEXITSTATUS(status) -> Display previous command status.
+## echo $SHELL  -> execute_internal_commands() -> getenv("SHELL") -> Display shell path.
+
+## PIPE COMMAND FLOW
+Input: ls | grep c | wc
+execute_external_commands() -> Convert to argv[].
+Detect pipe count -> pipe_flag = 2
+Split commands:
+cmd[0] = {"ls",NULL}
+cmd[1] = {"grep","c",NULL}
+cmd[2] = {"wc",NULL}
+
+Create:
+pipefd[0]
+pipefd[1]
+
+Fork 3 children.
+Child0: STDOUT -> Pipe0
+Child1: STDIN <- Pipe0, STDOUT -> Pipe1
+Child2: STDIN <- Pipe1
+Each child executes execvp()  -> Parent closes pipes and Parent waits for all children -> Output displayed.
+
+## CTRL+Z FLOW
+User: sleep 30
+fork()
+Child: execvp("sleep")
+User presses Ctrl+Z - Kernel sends SIGTSTP -> Child stops -> Parent waitpid() returns.
+WIFSTOPPED(status) -> insert_first()  Store: PID, Command   -> Return prompt.
+
+
+## JOBS FLOW - User: jobs -> execute_internal_commands() -> print_list() ->Traverse linked list -> Display: Stopped Processes.
+
+## FG FLOW
+User: fg -> execute_internal_commands()
+head -> latest stopped process.
+kill(head->pid,SIGCONT) -> Continue process.
+waitpid() - Wait until process exits or stops again.
+If exited: delete_first() - Removing it from list.
+
+## BG FLOW
+User: bg -> execute_internal_commands()
+kill(head->pid,SIGCONT) -> Continue process.
+delete_first() -> remove process from stopped list and Return immediately -> No waiting -> Shell accepts next command.
+
+
+## PROGRAM TERMINATION
+User: exit -> execute_internal_commands() -> exit(0) -> Shell terminates.
+

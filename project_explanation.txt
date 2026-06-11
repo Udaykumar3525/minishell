@@ -1,0 +1,206 @@
+
+Project requirements ->
+1.prompt
+2.external commmands
+3.built in commmands
+
+internal commands -> using execp - build int -  ex: eixt, cd, pwd 
+external commands -> using system calls (access from seperate file like bin/) -> ex: date
+
+implement using -> s/m calls, IPC,...
+prompt name change -> using env variables, PS1=new_name
+
+flow ->
+1.read command from scanf_input
+2.then check it is internal or external command
+  in command if it like -> ls -l , here u have to take only ls using get command
+3.after getting command -> check that cmd is inbuilt or external (compare -> create external command 2D array from file )
+
+
+===> extract external commands -
+  open the file and read till \n
+  take the length of command and allocate the memory for column based on length
+  store the cmd in external commands[]
+
+===> Check command type -
+  comparing cmd[] with builtin[]
+  if it is matches  -> return BUILTIN macro
+  else if compare cmd[] with external commands - return EXTERNAL -> (to use external command array, u have to declare it global and use with extern)
+  else -> return no command
+
+===> Execute internal commands -
+  commands -> exit, cd, pwd
+
+  check the input str contain exit or not, use strcmp() -> if same => exit(0);
+
+  check the input str contain cd or not,  but cd alone may not it contain path, so if u use strcmp it will always no so use strncmp (compare only cd not path)
+  chdir() - s/m call - changes the current working directory of the calling process to the directory specified in path , prototype -> int chdir(const char *path);
+  if it is cd ->  chdir(input_string+3);  (passing only path, excluding cd = ex: cd uday/kumar/IPC, from u)
+
+  check the input str contain pwd or not - it wont contain any path, so directly use strcmp - pwd will give path
+  getcwd - s/m call - gives current working directory of the calling process , prototype -> char *getcwd(char *buf, size_t size);
+  if it is pwd -> 
+          char buffer[50];
+          getcwd(buffer, 50);       
+
+  echo $$ -> gives current process pid
+  echo $? -> gives prev command execution success or failure, success=0, failure=non zero value
+  echo $SHELL -> path of the shell
+  check is input_string contain echo $$ or not , if it is -> getpid()
+  check is input_string contain echo $? or not , if it is -> use macro WEXITSTATUS(status);  (declare global there and use extern here to use)
+  check is input_string contain echo $SHELL or not , if it is -> use env varibale - getenv(SHELL) -> to get path of shell
+
+  check is input_string contain jobs or not , if it is -> call print list function
+  check is input_string contain fg or not , if it is -> (clear resources in foreground - means it should wait, so use waitpid)
+          using kill command - continue the stopped proces, kill(pid, STGCONT)
+          wait(pid, status, WUNTRACED);   -> to know that process has completed or not, until its reosurce clear wait, 
+          we are usig wait(pid) bec we have to know the status of that process, what if user press again ctrl+z after fg , it should stop, to know the status we using wait pid
+          deletefirst(); -> after process resources cleared , delete that process(pid) in the list
+  check is input_string contain bg or not , if it is ->  (clear resources in background - means u shouldnt wait for this to clear, so dont use wait or waitpid)
+          kill(pid, STGCONT)
+          deletefirst()
+          signal(SIGCHILD );
+
+          we are not using wiat so to know whether process done or not, means for we have to clear the resources of that process
+          so know status we register a signal, in handler we are clearing the resources of that process
+
+===> Execute external comands 
+  execvp -> prtotype - int execvp(const char *file, char *const argv[]);
+  for external commands - input string is 1D array - like -> {l,s,  ,-,l,NULL}; -> arr[0] = l
+  we have to convert that 1D array to 2D array meanes execvp needs this, 2D array name as argv -> when u see the space increase the row , 2D array => {"ls", "-l", NULL}; -> arr[0]=ls, arr[0][0]=l
+  after ocnverting to 2D arra - check pipe is present or not, if present = one logic, else = another logic
+  it may 1 pipe or n number of pipes also - so use n pipe logic
+  if no pipe ->  execvp(argv[0], argv);   -> it wont work for pipe conditions , like -> ls | wc 
+  if it is yes -> n pipe logic 
+
+  1D array -> 2D array
+  1D array = int arr[5] = {10,20,30,40,50};
+  2D array = char commands[3][10] = {"ls", "pwd", "cat"};  -> 3 rows, 10 columns
+  commands[0] → "ls" 
+  commands[1] → "pwd"
+
+  commands[0][0] → 'l'
+  commands[0][1] → 's'
+
+
+  -- what exactly doing in exeternal commands execution (n pipe work flow)
+  input : ls -l | grep txt | wc
+  1D array -> 2D array (argv[]) conversion => argv[0] = "ls", argv[1] = "-l", argv[2] = "|",...argv[7] = NULL
+  Find "|" -> Find "|" =>  gives n pipe logic
+  cmd[0] --> {"ls","-l",NULL}
+  cmd[1] --> {"grep","txt",NULL}
+  cmd[2] --> {"wc",NULL}
+
+  num_cmds = 3, so number of pipes = n-1 => 3-1=2, so reate 2 Pipes
+  Pipe0 and Pipe1
+  then => Fork Child0, Fork Child1, Fork Child2
+
+  Connect stdin/stdout using dup2()
+  Child0 =>  STDOUT -> Pipe0
+  Child1 =>  STDIN  <- Pipe0 and STDOUT -> Pipe1
+  Child2 =>  STDIN  <- Pipe1
+  execvp() -> Output on terminal
+
+=====> siganls 
+  ctrl+c  -> terminating -> cant continue
+  ctrl+z  -> stopping    -> can  continue
+
+  normally -> when ctrl+c pressed - it terminate the code , without any command or code if u press ctrl+c -> 
+  it will again print prompt like
+  udaykiran@Udaykiran:~/linux/IPC$ ^C
+  udaykiran@Udaykiran:~/linux/IPC$ 
+
+  but if in minishell if u press the ctrl+c without any command it will exit the code bec it only a code, but have not be terminate, u should print new prompt 
+  for that we have to - change the behaviour of signal  -> register a signal and write own handler for ctrl+c means SIGINT
+
+  => with any command , it should will terminate and print new prompt
+  ex:    sleep 30
+  o/p  -  ^c
+          new prompt
+
+
+  with command -> terminate + prompt , means default behaviour -> u have write in child
+  without ->directly print new prompt (from handler)  -> means in scanf only
+
+  parent -> signal_handler
+  child  -> siganl_default
+  when user have -> minishell$: sleep 30   and gave ctrl+c, then it print ^c and promt 
+  but here - ctrl+c is visible for both parent and child , so it will print the prompt 2 times 
+  like from signals handler of child and another in while(1) starting print statment 
+  so to avoid that - use pid as flag - print prompt only when it is child 
+
+
+
+====> Signal handler
+Currently both parent and child receive:SIGINT   (Ctrl+C),  SIGTSTP  (Ctrl+Z)
+Because they belong to the same foreground process group.
+Case 1 - No child running, pid == 0 -> Signal should be handled by parent.
+Case 2 - Child running, pid > 0, Signal should affect child. Parent should not print prompt.
+
+SIGCHILD =>
+Background process(bg) completes execution -> Kernel generates SIGCHLD signal -> Mini Shell receives SIGCHLD
+->signal_handler() executes -> waitpid(-1,&status,WNOHANG) clears child resources -> Zombie process is avoided.
+
+
+====> Commands 
+  internal commands=>  exit, pwd, cd 
+  special commands =>
+  echo $$ -> gives current process pid
+  echo $? -> gives prev command execution success or failure, success=0, failure=non zero value
+  echo $SHELL -> path of the shell
+
+  external commands => most , 152
+
+  advance commands => fg, bg, jobs
+  fg, bg -> (these 2 used to continue the stopped proccesse - last stopped process)
+  fg = runs last stopped process in foreground, while executing it u can run other process u have to wait until it finishes exccuting that stopped process, u can also stop fg also
+  even though if u didnt give fg, it will run in forground but to clear in jobs we run fg, ex:sleep 10, even u stop at 2nd sec it will finidh its last 8 sec in foreground without fg also
+  udaykiran@Udaykiran:~/linux/IPC$ sleep 10
+  ^Z
+  [1]+  Stopped                 sleep 10
+  udaykiran@Udaykiran:~/linux/IPC$ jobs
+  [1]+  Stopped                 sleep 10
+  udaykiran@Udaykiran:~/linux/IPC$ fg
+  sleep 10
+  ----          -> here it will wait
+
+  bg = runs last stopped process in backgrond, 
+  while executing bg u can run other operations also, mmeans it completely run teh stopped process in background
+  udaykiran@Udaykiran:~/linux/IPC$ sleep 10
+  ^Z
+  [1]+  Stopped                 sleep 10
+  udaykiran@Udaykiran:~/linux/IPC$ jobs
+  [1]+  Stopped                 sleep 10
+  udaykiran@Udaykiran:~/linux/IPC$ bg
+  [1]+ sleep 10 &
+  udaykiran@Udaykiran:~/linux/IPC$ jobs
+  [1]+  Running                 sleep 10 &
+  udaykiran@Udaykiran:~/linux/IPC$ jobs
+  [1]+  Done                    sleep 10
+
+  jobs -> it will print the all the stopped processes
+  run, sleep 30 and ctrl+z after, now run jobs it will show stopped processes
+
+  jobs -> to store we are using linkedlist ratherthan array, bec we dont know how many wait processes present
+  fg, bg - run the last processes, so use insert first to get last stopped,we print it using print list,  we have to write the logic in signal handler when user press ctl+z
+
+  using kill function we are continueing the procese, int kill(pid_t pid, int sig)
+
+
+
+  ====> PARENT PROCESS (pid > 0)
+    whenever tha particular process changes state - it will generate the sigchild
+    when user run command sleep(30) and after ctrl+z, child will be in stop
+    when u use wait()-parent will think like child is executing still but it stopped
+    for that reason we r using waitpid
+    WUNTRACED -> also return if a child has stopped
+    WCONTINUED ->  also return if a stopped child has been resumed
+ 
+    all stopped process can continue using commands(ctrl+z), but terminated on we cant continue(ctrl+c)
+
+    //for debuging
+      printf("waitpid returned status=%d\n", status);
+      printf("WIFSTOPPED=%d\n", WIFSTOPPED(status));
+      printf("WIFEXITED=%d\n",  WIFEXITED(status));
+      printf("WIFSIGNALED=%d\n", WIFSIGNALED(status));
+
